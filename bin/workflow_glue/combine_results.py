@@ -25,6 +25,7 @@ def main(args):
                 config=dacite.Config(cast=[Enum])
             )
             samples.append(sample_obj)
+    samples.sort(key=lambda sample: sample.alias)
     workflow = SCWorkflowResult(samples=samples)
     workflow.to_json(args.results_output)
     logger.info(f"Results written to {args.results_output}")

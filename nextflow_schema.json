@@ -70,11 +70,12 @@
                     "type": "string",
                     "title": "10x kit and version",
                     "description": "The 10x kit and version separated by a colon (eg: 3prime:v3)",
-                    "help_text": "10x kits can be released with different versions, each requiring a specific whitelist that is looked-up by the workflow. If `single_cell_sample_sheet` is not defined, the 10x kit is applied to all samples. This parameter is ignored if `single_cell_sample_sheet` is supplied.",
+                    "help_text": "10x kits can be released with different versions, each requiring a specific whitelist that is looked-up by the workflow. If `single_cell_sample_sheet` is not defined, the 10x kit is applied to all samples. This parameter is ignored if `single_cell_sample_sheet` is supplied. For `3prime:v4-ocm` (On-Chip Multiplexing) provide each pool as one sample.",
                     "enum": [
                         "3prime:v2",
                         "3prime:v3",
                         "3prime:v4",
+                        "3prime:v4-ocm",
                         "5prime:v1",
                         "5prime:v2",
                         "5prime:v3",
@@ -88,7 +89,7 @@
                     "type": "integer",
                     "title": "Expected cell number",
                     "description": "Number of expected cells in the sample.",
-                    "help_text": "The number of expected cells. If `single_cell_sample_sheet` is not defined, `expected_cells` is applied to all samples. This parameter is ignored if `single_cell_sample_sheet` is supplied."
+                    "help_text": "The number of expected cells. If `single_cell_sample_sheet` is not defined, `expected_cells` is applied to all samples. This parameter is ignored if `single_cell_sample_sheet` is supplied. For `3prime:v4-ocm` it applies to each OCM barcode set and not to the pool."
                 },
                 "estimate_cell_count": {
                     "type": "boolean",
@@ -227,7 +228,7 @@
                     "format": "file-path",
                     "title": "10x kit config file",
                     "description": "A file defining the configurations associated with the various supported 10x kits.",
-                    "help_text": "A CSV file is expected with the following headers [kit, barcode_length, umi_length]. If not specified, a default `kit_configs.csv` (found in the project directory root) will be used. This parameter does not typically need be changed."
+                    "help_text": "A CSV file is expected with the following headers [kit, barcode_length, umi_length, bc_long_list] and optionally [multiplex]. If not specified, a default `kit_configs.csv` (found in the project directory root) will be used. This parameter does not typically need be changed."
                 },
                 "threads": {
                     "type": "integer",

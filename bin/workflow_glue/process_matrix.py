@@ -1,9 +1,13 @@
 """Expression counts matrix construction."""
 import argparse
+import gzip
+import os
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import scipy.io
+import scipy.sparse
 from sklearn.decomposition import PCA, TruncatedSVD
 import umap
 from workflow_glue.expression_matrix import ExpressionMatrix
@@ -46,6 +50,10 @@ def argparser():
         help="Sample ID of the data.")
     parser.add_argument(
         "--text", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--allow_empty", action="store_true",
+        help="Write empty outputs instead of failing if no cells or features "
+             "remain. For samples that may contain no cells, e.g. OCM.")
 
     grp = parser.add_argument_group("Filtering")
     grp.add_argument(
@@ -188,6 +196,45 @@ def make_umaps(
     matrix._matrix = mat.transpose()  # undo the PCA transpose
 
 
+def is_empty_matrix_error(error):
+    """Check whether an error is due to a matrix with nothing left in it."""
+    return any(x in str(error) for x in ("would be removed", "zero-sized"))
+
+
+def write_empty_mex(path):
+    """Write a MEX folder with no cells and no features."""
+    os.mkdir(path)
+    for name in ("barcodes.tsv.gz", "features.tsv.gz"):
+        with gzip.open(os.path.join(path, name), 'wt'):
+            pass
+    with gzip.open(os.path.join(path, "matrix.mtx.gz"), 'wb') as fh:
+        scipy.io.mmwrite(fh, scipy.sparse.coo_matrix((0, 0), dtype=int))
+
+
+def write_empty_outputs(args, feature, status_logger, reason):
+    """Write empty outputs for a matrix with no cells or features left."""
+    logger = get_named_logger('AggreMatrix')
+    logger.warning(f"No cells or features remain: {reason}")
+    write_empty_mex(args.processed)
+    # these exist already if the matrix only became empty on filtering
+    if not os.path.exists(args.raw):
+        write_empty_mex(args.raw)
+    if not os.path.exists(args.stats):
+        Path(args.stats).write_text(
+            "median_umis_per_cell\t0\nmedian_genes_per_cell\t0\n")
+    Path(args.per_cell_expr).write_text("CB\tmean_expression\n")
+    if args.enable_filtering:
+        Path(args.per_cell_mito).write_text("CB\tmito_pct\n")
+    if args.enable_umap:
+        for replicate in range(args.replicates):
+            open(str(args.umap_tsv).replace('REPEAT', str(replicate)), 'w').close()
+        status_logger.add(
+            f"{feature}_umap_status",
+            f"{feature} UMAP cannot be generated: no cells remain "
+            f"({reason}).")
+    status_logger.write_json()
+
+
 def main(args):
     """Make feature x cell, UMI-deduplicated, counts matrix."""
     logger = get_named_logger('AggreMatrix')
@@ -210,13 +257,23 @@ def main(args):
 
     logger.info("Removing unknown features.")
     if len(matrix.cells) == 0:
+        if args.allow_empty:
+            write_empty_outputs(
+                args, args.feature, status, "the matrix contains no cells")
+            return
         raise ValueError("""The expression matrix contains no cells.
             This may indicate an issue with data quality or volume.
             Incorrectly specified 10x kits/versions and reference data can also lead to
             to removal of all data at this point.""")
 
     # Begin filtering
-    matrix.remove_unknown()
+    try:
+        matrix.remove_unknown()
+    except ValueError as e:
+        if not (args.allow_empty and is_empty_matrix_error(e)):
+            raise
+        write_empty_outputs(args, args.feature, status, str(e))
+        return
     logger.info("Writing raw counts to file.")
 
     if matrix.is_visium_hd:
@@ -259,15 +316,21 @@ def main(args):
 
     if args.enable_filtering:
         logger.info("Filtering, normalizing and log-transforming matrix.")
-        matrix = (
-            matrix
-            .remove_cells_and_features(args.min_features, args.min_cells)
-            .remove_skewed_cells(
-                args.max_mito / 100, args.mito_prefixes,
-                fname=args.per_cell_mito, label="mito_pct")
-            .normalize(args.norm_count)
-            .log_transform()
-        )
+        try:
+            matrix = (
+                matrix
+                .remove_cells_and_features(args.min_features, args.min_cells)
+                .remove_skewed_cells(
+                    args.max_mito / 100, args.mito_prefixes,
+                    fname=args.per_cell_mito, label="mito_pct")
+                .normalize(args.norm_count)
+                .log_transform()
+            )
+        except ValueError as e:
+            if not (args.allow_empty and is_empty_matrix_error(e)):
+                raise
+            write_empty_outputs(args, args.feature, status, str(e))
+            return
         logger.info("Writing filtered matrix.")
         if args.text:
             matrix.to_tsv(args.processed, args.feature)

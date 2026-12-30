@@ -1,3 +1,14 @@
+// Copy each pool-level item [meta, ...] to every sample of its pool.
+// `sample_metas` is a channel of [pool alias, sample meta]. For an OCM pool each
+// OCM barcode set is a sample, otherwise the sample is the pool itself.
+def fanOutToSamples(pool_items, sample_metas) {
+    return pool_items
+        .map { it -> [it[0].alias] + it }
+        .combine(sample_metas, by: 0)
+        .map { it -> [it.last()] + it.subList(2, it.size() - 1) }
+}
+
+
 // Merge TSVs and sum the specified column
 // Currently support only headerless inputs and summing of the second column
 process merge_and_publish_tsv {

@@ -14,7 +14,7 @@ include { correct_10x_barcodes } from './subworkflows/barcode_correction'
 include { assign_features_with_stringtie } from './subworkflows/assign_features'
 include { spaceranger} from './subworkflows/process_spaceranger'
 include { getParams } from './lib/common'
-include { make_fasta_index } from './modules/local/common'
+include { make_fasta_index; fanOutToSamples } from './modules/local/common'
 
 OPTIONAL_FILE = file("$projectDir/data/OPTIONAL_FILE")
 
@@ -238,6 +238,7 @@ process prepare_report_data {
         def has_umap = umaps.fileName.name != 'OPTIONAL_FILE'
         def has_snv = snv.fileName.name != 'OPTIONAL_FILE'
         def opt_goi = genes_of_interest.fileName.name != 'OPTIONAL_FILE' ? "--genes_of_interest $genes_of_interest.name" : ""
+        def opt_ocm = meta.multiplex == 'ocm' ? "--reads_from_valid_barcodes" : ""
     """
 
     # Make a directory to stick some expression related files per sample
@@ -248,7 +249,7 @@ process prepare_report_data {
         "${meta.alias}" bamstats expression_stats \
         white_list.txt survival.tsv bam_stats.tsv raw_gene_expression \
         matrix_stats.tsv ${meta.n_seqs} \
-        adapter_stats ${opt_goi}
+        adapter_stats ${opt_goi} ${opt_ocm}
 
     if [ "$has_umap" = "true" ]; then
         echo "Adding umap data to sample directory"
@@ -305,9 +306,11 @@ workflow pipeline {
                 ref_genes_gtf)
             correct_10x_barcodes(
                 preprocess.out.read_tags,
-                preprocess.out.high_qual_bc_counts.groupTuple())
+                preprocess.out.high_qual_bc_counts.groupTuple(),
+                bc_longlist_dir)
             merged_bam = preprocess.out.merged_bam
             chr_tags = correct_10x_barcodes.out.chr_tags
+            sample_metas = correct_10x_barcodes.out.sample_metas
         } else {
             // If --spaceranger_bam, we already have a BAM spatial barcode and UMI
             // tags. Currently dealing with single sample.
@@ -341,6 +344,9 @@ workflow pipeline {
                 ref_genes_gtf)
             chr_tags = spaceranger.out.chr_tags
             merged_bam = spaceranger.out.merged_bam
+            // Each pool is a single sample
+            sample_metas = chunks.map { meta, _fastq, _stats -> [meta.alias, meta] }
+                .unique()
         }
 
 
@@ -350,14 +356,19 @@ workflow pipeline {
             ref_genes_gtf,
             ref_genome_fasta,
             ref_genome_idx,
+            sample_metas,
         )
 
+        // The BAM and transcript discovery are per pool. For OCM pools they are
+        // copied to each OCM barcode set, which is processed as its own sample.
         process_bams(
-            merged_bam,
+            fanOutToSamples(merged_bam, sample_metas),
             assign_features_with_stringtie.out.feature_assignments,
             assign_features_with_stringtie.out.annotation,
             chr_tags,
-            assign_features_with_stringtie.out.read_to_transcript_map)
+            fanOutToSamples(
+                assign_features_with_stringtie.out.read_to_transcript_map,
+                sample_metas))
 
         if (params.call_variants) {
             snv(
@@ -399,13 +410,17 @@ workflow pipeline {
         }
 
         if (!params.spaceranger_bam) {
-            adapter_summary = preprocess.out.adapter_summary.groupTuple() // groupTuple?
-            bam_stats = preprocess.out.bam_stats.groupTuple()
+            adapter_summary = fanOutToSamples(
+                preprocess.out.adapter_summary.groupTuple(), sample_metas)
+            bam_stats = fanOutToSamples(
+                preprocess.out.bam_stats.groupTuple(), sample_metas)
             whitelist = correct_10x_barcodes.out.white_list
             hq_barcode_counts = correct_10x_barcodes.out.hq_bc_counts
         } else {
-            adapter_summary = spaceranger.out.adapter_summary.groupTuple()
-            bam_stats = spaceranger.out.bam_stats.groupTuple()
+            adapter_summary = fanOutToSamples(
+                spaceranger.out.adapter_summary.groupTuple(), sample_metas)
+            bam_stats = fanOutToSamples(
+                spaceranger.out.bam_stats.groupTuple(), sample_metas)
             whitelist = spaceranger.out.barcode_list
             // Note: for visium HD, these are all the barcodes called by spaceranger
             hq_barcode_counts = spaceranger.out.barcode_counts

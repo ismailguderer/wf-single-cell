@@ -47,6 +47,10 @@ def argparser():
         "adapter_stats", type=Path,
         help="Workflow summary statistics")
     parser.add_argument(
+        "--reads_from_valid_barcodes", action="store_true",
+        help="Report the number of reads with a valid barcode as the sample's input "
+             "reads. For samples that are a subset of the input, e.g. OCM.")
+    parser.add_argument(
         "--genes_of_interest", type=Path, required=False,
         help="TSV file of gene names.")
     return parser
@@ -122,6 +126,8 @@ def get_genes_of_interest_expression(mex_dir, genes_file):
         return goi_df
     genes_to_plot = pd.read_csv(genes_file, header=None)[0]
     matrix = mmread(mex_dir / 'matrix.mtx.gz')
+    if matrix.nnz == 0:
+        return goi_df
     barcodes = pd.read_csv(mex_dir / 'barcodes.tsv.gz', header=None)
     # Remove '-1' suffix from barcodes
     barcodes = barcodes[0].str.split('-', expand=True)[0]
@@ -159,7 +165,12 @@ def main(args):
     stats.update(get_total_cells(args.white_list))
     # n seqs after any read quality filtering
     n_input_reads = args.n_input_seqs
-    stats.update({'reads': n_input_reads})
+    # samples that are a subset of the input only own the reads assigned to them
+    if args.reads_from_valid_barcodes:
+        stats.update({
+            'reads': stats['valid_barcodes'], 'pool_reads': n_input_reads})
+    else:
+        stats.update({'reads': n_input_reads})
     matstats = pd.read_csv(
         args.matrix_stats, sep='\t', header=None, names=['stat', 'val'])
     for _, row in matstats.iterrows():

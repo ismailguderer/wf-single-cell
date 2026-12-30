@@ -110,3 +110,53 @@ def test_make_umaps(tmp_path, params):
                 umap = pd.read_csv(
                     path, sep="\t", index_col=0)
                 assert umap.shape == (params["n_cells"], 2)
+
+
+def _run_main(tmp_path, monkeypatch, features, extra_args):
+    """Run process_matrix on a small matrix held in memory."""
+    from workflow_glue.process_matrix import argparser, main
+
+    monkeypatch.chdir(tmp_path)
+    mtx = ExpressionMatrix(
+        matrix=np.ones((len(features), 6)),
+        features=np.array(features, dtype=bytes),
+        cells=np.array([f"c{i}".encode() for i in range(6)]),
+        sparse=False)
+    monkeypatch.setattr(
+        ExpressionMatrix, "aggregate_tags",
+        classmethod(lambda cls, *a, **k: mtx))
+    args = argparser().parse_args([
+        "tags.tsv", "--raw", "raw", "--processed", "proc",
+        "--per_cell_mito", "mito.tsv", "--per_cell_expr", "expr.tsv",
+        "--umap_tsv", "umap_REPEAT.tsv", "--stats", "stats.tsv",
+        "--enable_filtering", "--min_cells", "1",
+        "--enable_umap", "--replicates", "2", "--sample", "s", *extra_args])
+    main(args)
+
+
+# cells are removed by filtering, or there are only unassigned features
+EMPTY_CASES = [
+    pytest.param(["g1", "g2", "g3"], "100", id="filtered_out"),
+    pytest.param(["-"], "1", id="no_assigned_features"),
+]
+
+
+@pytest.mark.parametrize("features,min_features", EMPTY_CASES)
+def test_main_writes_empty_outputs(tmp_path, monkeypatch, features, min_features):
+    """Check empty outputs are written when nothing remains."""
+    _run_main(
+        tmp_path, monkeypatch, features,
+        ["--min_features", min_features, "--allow_empty"])
+    for name in (
+            "proc/matrix.mtx.gz", "raw/matrix.mtx.gz", "stats.tsv",
+            "umap_0.tsv", "umap_1.tsv", "status.json"):
+        assert (tmp_path / name).exists()
+    assert pd.read_csv(tmp_path / "expr.tsv", sep="\t").empty
+
+
+@pytest.mark.parametrize("features,min_features", EMPTY_CASES)
+def test_main_fails_on_empty_matrix(tmp_path, monkeypatch, features, min_features):
+    """Check nothing remaining is an error unless empty outputs are allowed."""
+    with pytest.raises(ValueError, match="would be removed"):
+        _run_main(
+            tmp_path, monkeypatch, features, ["--min_features", min_features])

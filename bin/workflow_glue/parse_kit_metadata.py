@@ -115,6 +115,9 @@ def main(args):
 
     # Validate kit + version combinations.
     kit_df = pd.read_csv(args.kit_config, keep_default_na=False)
+    # Kit configs without a multiplex column are treated as not multiplexed
+    if 'multiplex' not in kit_df.columns:
+        kit_df['multiplex'] = ''
 
     # Check if all supplied kits + version strings are supported
     kit_and_version_diff = set(user_df.kit).difference(kit_df.kit)

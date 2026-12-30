@@ -4,6 +4,7 @@ import functools
 import json
 import math
 from pathlib import Path
+import re
 from types import SimpleNamespace
 
 from bokeh.models import ColorBar, Span
@@ -510,6 +511,7 @@ def experiment_summary_section(
         tabs = Tabs()
         with tabs.add_dropdown_menu('sample', change_header=True):
             for sample, sample_df in wf_stats_df.groupby('sample_id'):
+                ocm = 'pool_reads' in sample_df.index
                 with tabs.add_dropdown_tab(sample):
                     with Grid(columns=3):
 
@@ -520,7 +522,8 @@ def experiment_summary_section(
                                 if visium else 'Estimated cells'
                             df_col1 = pd.DataFrame.from_dict(
                                 {
-                                    'Input reads': sample_df.loc['reads', 'count'],
+                                    'Reads assigned' if ocm else 'Input reads':
+                                        sample_df.loc['reads', 'count'],
                                     counts_label:
                                         sample_df.loc['cells', 'count'],
                                     f'Reads per {type_label} (mean)':
@@ -580,17 +583,22 @@ def experiment_summary_section(
                         with div(style=div_style):
                             h4('Alignment / feature summary')
                             aln_sample = aln_df.loc[sample]
+                            col3_rows = {
+                                "Pass reads": aln_sample['reads_aligned'],
+                                "Mapped": aln_sample['primary'],
+                                "Unmapped": aln_sample['unmapped'],
+                                "Supplementary": aln_sample['supplementary'],
+                                'Unique genes': sample_df.loc['genes', 'count'],
+                                'Unique isoforms':
+                                    sample_df.loc['transcripts', 'count']
+                            }
+                            if ocm:
+                                # alignment counts are for the whole pool
+                                col3_rows = {
+                                    k: v for k, v in col3_rows.items()
+                                    if k.startswith('Unique')}
                             df_col3 = pd.DataFrame.from_dict(
-                                {
-                                    "Pass reads": aln_sample['reads_aligned'],
-                                    "Mapped": aln_sample['primary'],
-                                    "Unmapped": aln_sample['unmapped'],
-                                    "Supplementary": aln_sample['supplementary'],
-                                    'Unique genes':
-                                        sample_df.loc['genes', 'count'],
-                                    'Unique isoforms':
-                                        sample_df.loc['transcripts', 'count']
-                                }, orient='index')
+                                col3_rows, orient='index')
                             df_col3 = df_col3.apply(
                                 lambda x: x.apply(lambda y: f"{y:,.0f}"))
                             # CW-5328 sortable=False, use_headers=False
@@ -603,6 +611,10 @@ def experiment_summary_section(
                         with div(style=div_style):
                             with ul():
                                 li(
+                                    b("Reads assigned: "),
+                                    "The number of reads assigned to a barcode of "
+                                    "this sample."
+                                ) if ocm else li(
                                     b("Input reads: "),
                                     "The total number of reads in the input data."
                                 )
@@ -661,32 +673,114 @@ def experiment_summary_section(
                         with div(style=div_style):
                             # Text for alignment summary
                             with ul():
-                                li(
-                                    b("Pass reads: "),
-                                    """The total number of reads that passed the input
-                                    filtering stages of the analysis. This number
-                                    excludes reads where the expected adapters were not
-                                    found."""
-                                )
-                                li(
-                                    b("Mapped: "),
-                                    "The number of primary alignments."
-                                )
-                                li(
-                                    b("Unmapped: "),
-                                    """The number of reads that were not mapped to the
-                                    reference genome."""
-                                )
-                                li(
-                                    b("Supplementary: "),
-                                    """The number of supplementary alignments. These can
-                                    be indicative of fusion genes or chimeric reads."""
-                                )
+                                if not ocm:
+                                    li(
+                                        b("Pass reads: "),
+                                        """The total number of reads that passed the
+                                        input filtering stages of the analysis. This
+                                        number excludes reads where the expected
+                                        adapters were not found."""
+                                    )
+                                    li(
+                                        b("Mapped: "),
+                                        "The number of primary alignments."
+                                    )
+                                    li(
+                                        b("Unmapped: "),
+                                        """The number of reads that were not mapped
+                                        to the reference genome."""
+                                    )
+                                    li(
+                                        b("Supplementary: "),
+                                        """The number of supplementary alignments.
+                                        These can be indicative of fusion genes or
+                                        chimeric reads."""
+                                    )
                                 li(
                                     b("Unique genes/isoforms: "),
                                     f"""The total number of features identified across
                                     all {type_label}s."""
                                 )
+
+
+def ocm_samples(survival_df):
+    """Get the samples that are an OCM barcode set of a pool."""
+    return set(survival_df.loc[survival_df.index == 'pool_reads', 'sample_id'])
+
+
+def pool_members(survival_df, pool):
+    """Get the OCM samples of a pool."""
+    return sorted(
+        sample for sample in ocm_samples(survival_df)
+        if re.fullmatch(rf"{re.escape(pool)}_OB\d+", sample))
+
+
+def pool_level_df(survival_df, pool_aliases):
+    """Replace the OCM samples of each pool with one set of pool-level rows.
+
+    Pool-level values are identical in all samples of a pool, so they are
+    taken from the first. Other samples are kept as they are.
+    """
+    is_ocm = survival_df['sample_id'].isin(ocm_samples(survival_df))
+    dfs = [survival_df[~is_ocm]]
+    for pool in pool_aliases:
+        members = pool_members(survival_df, pool)
+        if members:
+            dfs.append(
+                survival_df[survival_df['sample_id'] == members[0]]
+                .assign(sample_id=pool))
+    return pd.concat(dfs)
+
+
+def pool_section(report, wf_df, aln_df, pool_aliases):
+    """Make the section with totals for each pool of multiplexed samples."""
+    pools = [x for x in pool_aliases if pool_members(wf_df, x)]
+    pool_df = pool_level_df(wf_df, pool_aliases)
+    pool_df = pool_df[pool_df['sample_id'].isin(pools)]
+    with report.add_section('Pool summary', 'Pool'):
+        p(
+            """Totals for each pool of multiplexed samples. Counts that cannot be
+            split by sample are shown only here.""")
+        tabs = Tabs()
+        with tabs.add_dropdown_menu('pool', change_header=True):
+            for pool, df in pool_df.groupby('sample_id'):
+                samples = pool_members(wf_df, pool)
+                aln = aln_df.loc[samples[0]]
+                with tabs.add_dropdown_tab(pool):
+                    with Grid(columns=2):
+                        with div():
+                            h4('Pool totals')
+                            totals = pd.DataFrame.from_dict({
+                                'Input reads': df.loc['pool_reads', 'count'],
+                                'Full length': df.loc['full_length', 'count'],
+                                'Pass reads': aln['reads_aligned'],
+                                'Mapped': aln['primary'],
+                                'Unmapped': aln['unmapped'],
+                                'Supplementary': aln['supplementary'],
+                            }, orient='index')
+                            totals = totals.apply(
+                                lambda x: x.apply(lambda y: f"{y:,.0f}"))
+                            DataTable.from_pandas(
+                                totals, use_index=True, paging=False,
+                                searchable=False, sortable=False,
+                                use_headers=False)
+                        with div():
+                            h4('Reads and cells per sample')
+                            full_length = df.loc['full_length', 'count']
+                            rows = []
+                            for sample in samples:
+                                sdf = wf_df[wf_df['sample_id'] == sample]
+                                valid = sdf.loc['valid_barcodes', 'count']
+                                rows.append({
+                                    'Sample': sample,
+                                    'Reads assigned': f"{valid:,.0f}",
+                                    '% of full length reads':
+                                        f"{100 * valid / full_length:.2f}%",
+                                    'Estimated cells':
+                                        f"{sdf.loc['cells', 'count']:,.0f}"})
+                            DataTable.from_pandas(
+                                pd.DataFrame(rows).set_index('Sample'),
+                                use_index=True, paging=False, searchable=False)
 
 
 def fusion_section(report, fusion_results_dir, visium=False):
@@ -860,14 +954,21 @@ def main(args):
         args.knee_plot_counts, sep='\t',
         usecols=['barcode', 'count', 'sample'], index_col='barcode')
 
-    experiment_summary_section(report, wf_df, df_aln, df_counts, visium, type_label)
-
     with open(args.metadata) as metadata:
-        sample_details = [{
-            'sample': d['alias'],
-            'type': d['type'],
-            'barcode': d['barcode']
-        } for d in json.load(metadata)]
+        metadata_list = json.load(metadata)
+    ocm = bool(ocm_samples(wf_df))
+    pool_aliases = sorted(d['alias'] for d in metadata_list)
+
+    if ocm:
+        pool_section(report, wf_df, df_aln, pool_aliases)
+    experiment_summary_section(
+        report, wf_df, df_aln, df_counts, visium, type_label)
+
+    sample_details = [{
+        'sample': d['alias'],
+        'type': d['type'],
+        'barcode': d['barcode']
+    } for d in metadata_list]
 
     with report.add_section('Read summary', 'Read summary'):
         names = tuple(d['sample'] for d in sample_details)
@@ -886,6 +987,7 @@ def main(args):
         tabs = Tabs()
         with tabs.add_dropdown_menu('sample', change_header=True):
             for sample, sample_df in survival_df.groupby('sample_id'):
+                ocm_sample = 'pool_reads' in sample_df.index
                 with tabs.add_dropdown_tab(sample):
                     with Grid(columns=2):
                         x_name = 'Workflow stage'
@@ -897,17 +999,24 @@ def main(args):
                             'transcript_tagged': 'Transcript assigned'
                         }
 
+                        if ocm_sample:
+                            # full length reads are counted for the whole pool
+                            del names['full_length']
                         sample_df = sample_df.rename(index=names)
                         order = names.values()
                         data = sample_df.reset_index(names=x_name)
                         data = data[data[x_name].isin(order)]
                         data = data.drop(columns=['pct_of_input_reads', 'sample_id'])
                         data = data.set_index('Workflow stage', drop=True)
+                        pct_label = r"% full length reads"
+                        if ocm_sample:
+                            n_valid = data.loc['Valid barcode', 'count']
+                            data['pct_of_fl_reads'] = 100 * data['count'] / n_valid
+                            pct_label = r"% reads assigned"
                         data['count'] = data['count'].apply(lambda x: f"{int(x):,}")
                         data['pct_of_fl_reads'] = data[
                             'pct_of_fl_reads'].apply(lambda x: f"{float(x):.2f}%")
-                        data = data.rename(columns={
-                            'pct_of_fl_reads': r"% full length reads"})
+                        data = data.rename(columns={'pct_of_fl_reads': pct_label})
                         data = data.transpose()
                         data.index.name = " "
                         data = data[order]
@@ -917,13 +1026,14 @@ def main(args):
 
                         with div():
                             with ul():
-                                li(
-                                    b("Full length: "),
-                                    """ Proportion of reads containing adapters in the
-                                    expected configuration. Full-length reads are
-                                    carried forward in the workflow to attempt to
-                                    assign barcode/UMI."""
-                                )
+                                if not ocm_sample:
+                                    li(
+                                        b("Full length: "),
+                                        """ Proportion of reads containing adapters in
+                                        the expected configuration. Full-length reads
+                                        are carried forward in the workflow to attempt
+                                        to assign barcode/UMI."""
+                                    )
                                 li(
                                     b("Valid barcodes: "),
                                     f""" Proportion of reads that have been assigned
@@ -954,7 +1064,11 @@ def main(args):
             'no_adapters', 'other']
         x_name = 'Primer configuration'
         y_name = 'pct_of_input_reads'
-        data = survival_df.reset_index(names=x_name)
+        adapter_df = survival_df
+        if ocm:
+            # adapter configurations are counted for the whole pool
+            adapter_df = pool_level_df(survival_df, pool_aliases)
+        data = adapter_df.reset_index(names=x_name)
         data = data[data[x_name].isin(order)]
 
         with Grid(columns=2):

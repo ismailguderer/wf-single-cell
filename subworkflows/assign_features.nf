@@ -1,5 +1,6 @@
 include { 
-    split_gtf_by_chroms
+    split_gtf_by_chroms;
+    fanOutToSamples
 } from '../modules/local/common'
 
 
@@ -120,6 +121,7 @@ workflow assign_features_with_stringtie {
         ref_gtf
         ref_genome_fasta
         ref_genome_idx
+        sample_metas
     main:
         chr_gtf = split_gtf_by_chroms(ref_gtf)
             .flatten()
@@ -139,8 +141,10 @@ workflow assign_features_with_stringtie {
         //       any intermediate files whatsoever.
         align_to_transcriptome(stringtie.out.read_tr_map)
 
+        // Transcript discovery and alignment are done once per pool. The
+        // results are then copied to each sample (OCM barcode set) of the pool.
         assign_features(
-            align_to_transcriptome.out.read_tr_map
+            fanOutToSamples(align_to_transcriptome.out.read_tr_map, sample_metas)
                 .join(chr_tags, by: [0, 1]))
 
     emit:

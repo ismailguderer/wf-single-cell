@@ -61,11 +61,14 @@ process process_matrix {
         tuple val(meta), path('status.json'), emit: status
     script:
     def mito_prefixes = params.mito_prefix.replaceAll(',', ' ')
+    // an OCM barcode set may contain no cells
+    def opt_empty = meta.multiplex == 'ocm' ? "--allow_empty" : ""
     def opt_seq_sat = feature == 'gene' ?  "--seq_saturation seq_saturation.tsv --gene_saturation gene_saturation.tsv" : ""
     """
     export NUMBA_NUM_THREADS=${task.cpus}
     workflow-glue process_matrix \
         inputs/matrix*.hdf \
+        ${opt_empty} \
         --feature ${feature} \
         --raw "${meta.alias}.${feature}_raw_feature_bc_matrix" \
         --processed "${meta.alias}.${feature}_processed_feature_bc_matrix" \
