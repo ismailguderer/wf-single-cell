@@ -75,6 +75,7 @@ following table.
 |----------|---|---|------------|
 | 3&#8242;   |v2|16| 10         |
 | 3&#8242;   |v3|16| 12         |
+| 3&#8242;   |v4, v4 OCM|16| 12   |
 | 5&#8242;   |v1|16| 10         |
 | multiome |v1|16| 12         |
 
@@ -145,6 +146,28 @@ Workflow options:
 * `barcode_min_ed_diff`: Min difference in edit distance between (1) the uncorrected barcode vs top hit and (2) uncorrected barcode vs runner-up hit (default 2).
 * `expected_cells`: Number of expected cells. Enter the number of expected cells in the sample.
 
+
+#### On-Chip Multiplexing (OCM) libraries
+In a 10x GEM-X 3&#8242; v4 OCM library, up to four samples are loaded onto one channel of the chip
+and are sequenced together as a pool. The samples are identified by which of four barcode sets
+(OB1 to OB4) the cell barcode belongs to. Use `--kit 3prime:v4-ocm` and provide the reads of one
+pool as one sample. Each barcode set with reads is then reported as its own sample, named
+`<sample>_OB1` to `<sample>_OB4`.
+
++ Barcodes are corrected against the cells of all barcode sets of the pool together.
++ Cells are called separately for each barcode set. `expected_cells` therefore applies to each
+barcode set and not to the pool. With `--estimate_cell_count false`, that number of cells is
+selected from every barcode set.
++ A barcode set without a sample can still have a few barcodes called as cells. If filtering
+removes all cells of a barcode set, its processed matrices and UMAP files are empty.
+
+The output folder of each barcode set contains its matrices, BAM file and other per-sample outputs.
+The folder of the pool contains `config_stats.json` and the barcode assignment statistics, while the
+cell calling statistics in `bc_assignment_summary.tsv` are written to the folder of each barcode set.
+
+In the report, totals that cannot be split by barcode set, such as input, full length and mapped
+reads, are shown in the `Pool summary` section. `Reads assigned` is the number of reads of a barcode
+set with a corrected cell barcode and UMI on the chromosomes present in the annotation.
 
 ### 6. Gene and transcript assignment
 Now that barcodes and UMIs have been assigned, the next stage is to assign a gene and transcript to each read. 

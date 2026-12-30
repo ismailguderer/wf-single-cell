@@ -17,7 +17,7 @@ In brief, the workflow does the following:
 </figure>
 
 This workflow supports the following 10x kits:
-+ 3': v2/v3 and v4 (GEM-X)
++ 3': v2/v3 and v4 (GEM-X), including v4 On-Chip Multiplexing (OCM)
 + 5': v1/v2 and v3 (GEM-X)
 + multiome (gene expression only): v1 
 + visium 3': v1 

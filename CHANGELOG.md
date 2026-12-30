@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+### Added
+- Support for 10x GEM-X 3' v4 On-Chip Multiplexing (OCM) libraries with the `3prime:v4-ocm` kit. Each OCM barcode set of a pool is reported as its own sample, and the report gains a `Pool summary` section. The OCM barcode sets in `data/3M-3pgex-may-2023_OB.csv.gz` are the OB1-OB4 lists from the 10x Genomics article [GEM-X Universal Multiplex or OCM barcode lists](https://kb.10xgenomics.com/s/article/35032129227405-GEM-X-Universal-Multiplex-or-OCM-Barcode-lists-and-understanding-its-usage), combined into one file with the set name of each barcode.
+- Optional `multiplex` column in the kit config file.
+
+### Changed
+- Samples in the results JSON and in the report UMAP section are sorted by alias.
+
 ## [v3.3.4]
 This patch release of wf-single-cell compresses intermediate files where possible in order to reduce the size of the working directory during execution. This release also reduces the memory requirement of the cat_tags_by_chr process which was problematic for some users. The wf-single-cell workflow now also correctly handles compressed annotation files as inputs for the Visium HD subworkflow, and fixes an edge case in reporting when cell counts are very low. Users of wf-single-cell are recommended to adopt this patch release to benefit from the improvements to disk management.
 ### Added
